@@ -208,6 +208,105 @@ copies du SDK sans fonctions `asm` (`strip_funcs.py`), prototypes
 - **2026-11-28 — Documentation** : `docs/pc_port/README.md` (index),
   `BUILDING.md`, `TESTING.md` (toutes les variables `PDP_*`),
   `LAUNCHER.md`, `MODDING.md` ; guide joueur mis à jour.
+- **2026-12-08 — Câble réseau du launcher (J12) : sans-fil DS entre deux
+  PC.** Contrat : `launcher/docs/cable.md` ; côté jeu : `docs/pc_port/LAUNCHER.md`.
+  - `platform_pc/cable_pc.c` : client TCP non bloquant de
+    `POKEPC_CABLE=127.0.0.1:PORT` (ligne `POKEPC-CABLE PRET|AUCUN|ECHEC`,
+    paquets avec longueur, bonjour `PDPW` + version du protocole + code du
+    jeu + langue, attente affichée dans le titre de la fenêtre, annulation
+    quand le jeu éteint sa radio). Sans la variable : radio vide, comme avant.
+  - `platform_pc/nitro/wm_pc.c` réécrit : réseau de deux DS au niveau de
+    l'API WM (balises, scans, connexion parent/enfant, données MP par port,
+    déconnexion), avec les dispositions exactes des callbacks de ce SDK
+    (lues dans `WmReceiveFifo` et la bibliothèque WH du jeu). Corrigés en
+    chemin : identifiants d'API repris de HeartGold (faux pour ce SDK) ;
+    périodes de scan / balise dispersées au hasard comme sur DS (deux jeux
+    lancés ensemble scannaient toujours en même temps et ne se trouvaient
+    jamais) ; un parent envoie ses données MP même sans enfant.
+  - **Bug du port corrigé : le Club Union arrêtait le jeu** (`OS_Terminate`)
+    — avant d'utiliser la radio, le jeu demande à l'ARM7 de charger son
+    module sans-fil (`WVR_StartUpAsync` = `sub_02090DB8`, requête PXI).
+    Corps HLE (`hle.txt`, `rt_native.c`) : « en cours » puis succès au
+    V-Blank suivant. `hle.txt` couvre désormais aussi les appels depuis le C
+    (entrées natives vers le corps HLE, `dprecomp.py`). `OS_Terminate`
+    affiche maintenant la pile et les dernières fonctions traduites.
+  - Outils : `tools/pc_port/cable_test.py` (deux jeux cachés et muets, relais
+    qui imite le launcher, préchauffage des exe contre l'antivirus),
+    `PDP_WM_DEBUG=1`, `PDP_TEST_MASH=P:DÉBUT:FIN`.
+  - **Vérifié** (Diamant US ↔ Perle US) : au Club Union chacun voit l'avatar
+    et les messages de l'autre ; parler à l'avatar → connexion → « GREET » :
+    échange des cartes de dresseur ; « TRADE » : les deux écrans d'échange
+    s'ouvrent, chacun avec l'équipe de l'autre.
+- **2026-12-08 (suite) — Échange par le câble : radio rendue fidèle au
+  cycle MP de la DS.** Causes trouvées et corrigées (`wm_pc.c`) :
+  - **cycle MP** : sur DS le parent envoie, l'enfant répond avec ce que son
+    jeu a mis en file (ou rien), et l'envoi du parent ne se termine qu'à la
+    réponse ; le jeu bâtit chaque paquet d'après le tour précédent (un
+    enfant sans réponse est noté parti → erreur en mode échange). Émulé :
+    l'enfant garde ses données jusqu'au paquet suivant du parent et répond
+    `M` ou `K` (vide), le parent termine son envoi à la réponse (ou après
+    30 images) ;
+  - au plus un paquet livré par image (le tampon de réception du jeu
+    débordait quand TCP en apportait plusieurs d'un coup) ; envoi immédiat
+    sur le câble (plus d'attente du V-Blank) : le cycle tourne à 60 Hz en
+    local (20 Hz avant) ;
+  - départ de l'autre console signalé après 1 s (durée de vie du lien) et
+    annulé si ce jeu ferme lui-même : deux jeux qui ferment ensemble une
+    session ne se voient plus partir en premier ;
+  - données reçues dans des tampons persistants (et non sur la pile).
+  - Pièges du script de test, pas du jeu : le terrain tourne à 30 images/s
+    (A tenu 6 images) ; l'écran d'échange laisse **30 s** pour choisir
+    (`ov71_02230C1C`) ; il est prêt 400 à 1 000 images après son chargement.
+  - Pilote de test `PDP_TEST_UNION=talk|answer` (`pd_test_hooks_pc.c`) et
+    journal `[comm]` de l'automate de communication (`PDP_WM_DEBUG=1`).
+  - **Résultat** : GREET (cartes de dresseur), DRAW (dessin à plusieurs),
+    écrans d'échange et choix des Pokémon des deux côtés.
+  - **Reste** : juste après les deux choix, assertion
+    `Party_GetMonByIndex(équipe de l'autre, 0)` (équipe vide) dans les deux
+    jeux → écran d'erreur → retour au titre. Le transfert de l'équipe
+    complète (commande 0x16, 0x590 octets, `ov71_0222F480` →
+    `sub_02030A78`, anneau `unk54C` de `unk_0202F150.c`) n'aboutit pas ; à
+    suivre paquet par paquet. Puis combats sans fil (Colisée), essai par
+    Internet avec deux launchers (latence), Linux. Après l'écran d'erreur,
+    le rechargement plante (lecture à 0 dans `sub_02048DAC`, tâche de warp) :
+    à regarder aussi.
+- **2026-12-08 (suite 2) — Structures du jeu à la disposition DS.** Cause de
+  l'assertion ci-dessus : sur PC `sizeof(struct Pokemon)` valait 240 et
+  `struct Party` 1448, contre 0xEC et 0x590 sur DS. Le gestionnaire de la
+  commande 0x16 (`sub_02083BAC`, table `UNK_020FBF98`) redemande des morceaux
+  jusqu'à `SaveArray_Party_sizeof()` : un deuxième morceau (des restes)
+  écrasait l'équipe de l'autre. Origine : MWCC aligne les entiers 64 bits
+  sur 4, le x86 Microsoft (mingw, `-malign-double`) sur 8 ; `BoxPokemon`
+  contient un `u64` (rubans), `SysInfo_RTC` deux `s64`.
+  - Correctif : `u64`/`s64` alignés sur 4 sous `PLATFORM_PC`
+    (`include/nitro/types.h`) et `-mno-ms-bitfields` (disposition GCC/ARM des
+    champs de bits) pour le code du jeu ; le code hôte (SDL, libc) ne voit
+    pas ces types. Les sauvegardes et paquets sans fil ont désormais la
+    disposition DS : une sauvegarde de DS (ou d'émulateur) se charge telle
+    quelle.
+  - Quatre tableaux de sauvegarde changent de taille (infos système
+    104 → 92, équipe 1448 → 1424, pension 488 → 480, boîtes PC
+    74192 → 74184 ; bloc 0 0xC12C → 0xC100, bloc 1 0x121E8 → 0x121E0).
+    `platform_pc/save_pc.c` convertit une fois, au chargement, une
+    sauvegarde des builds PC antérieurs (deux emplacements, deux blocs,
+    pieds et CRC refaits) et garde l'original à côté
+    (`save.bin.pc-old-layout`). Vérifié : la sauvegarde 8 badges se
+    recharge à la Ligue.
+  - Outil `tools/pc_port/check_struct_layout.py` : chaque offset noté dans
+    les en-têtes (`/* 0x24 */`, `// size: 0xEC`) devient une assertion
+    statique compilée avec les options du build PC ; 273 notes, 0 écart
+    (4 notes fausses dans les en-têtes, listées dans l'outil).
+  - **Résultat : échange complet par le câble** (Diamant US ↔ Perle US) :
+    équipe envoyée une seule fois (1 424 octets), choix, confirmation,
+    animation (overlay 81), sauvegarde liée (synchros 0x6F/0x70 de
+    `sub_020336C8`), retour à l'écran d'échange ; la sauvegarde de Diamant
+    rechargée a le Carchacrok reçu en tête d'équipe. Le pilote de test
+    s'arrête au retour sur l'écran d'échange (y laisser des A ouvrait le
+    RÉSUMÉ, et une fois une erreur de communication : délai de choix
+    dépassé). `PDP_BACKTRACE_AT=N` vide aussi la trace des fonctions
+    traduites (`PDP_FNTRACE`).
+  - Reste : combats sans fil (Colisée), essai par Internet (latence), Linux ;
+    plantage au rechargement après l'écran d'erreur (`sub_02048DAC`).
 - Coordination : compilations complètes et longues parties de test par
   `D:/data/LUC/pokemonall/tools/heavy.sh` (`tools/pc_port/build.sh`).
 

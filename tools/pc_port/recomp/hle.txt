@@ -1,3 +1,5 @@
 # Assembly functions the PC build does not translate: their body is written
 # by hand in platform_pc/recomp/rt_native.c (hle_<name>), at register level.
 NVRAMm_ExecuteCommand   # DWC: firmware NVRAM command through the ARM7 (SPI)
+sub_02090DB8            # WVR_StartUpAsync: load the ARM7 wireless module (PXI) -> platform_pc/nitro/wm_pc.c
+sub_02090CC8            # WVR_TerminateAsync -> platform_pc/nitro/wm_pc.c

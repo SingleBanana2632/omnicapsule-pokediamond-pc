@@ -21,6 +21,21 @@ python tools/pc_port/check_ds_sources.py /tmp/orig
 compare chaque source C/asm et chaque en-tête, code `PLATFORM_PC` retiré :
 il doit afficher `0 files differ from the original on the DS`.
 
+### Disposition des structures
+
+```
+python tools/pc_port/check_struct_layout.py [--build build-pc] [en-tête ...]
+```
+
+Les structures du jeu doivent avoir sur PC la disposition de la DS
+(sauvegardes, paquets sans fil, accès de l'assembleur traduit). L'outil
+transforme chaque offset noté dans les en-têtes (`/* 0x24 */ s64 x;`,
+`// size: 0xEC`) en assertion statique, compile avec les options exactes du
+build PC (`compile_commands.json`) et liste les écarts. Attendu :
+`0 mismatches`. Un écart vient soit d'un type dont l'alignement diffère
+(cas des `u64`/`s64`, corrigé dans `include/nitro/types.h`), soit d'une note
+fausse dans l'en-tête (liste `IGNORE` de l'outil).
+
 ## 2. Parties scriptées
 
 | Outil | Rôle |
@@ -53,6 +68,38 @@ Options : `--exe`, `--rom`, `--lang fr|en`, `--only a,b`, `--from nom`,
 `--no-team`, `--team`, `--move`. Rapport : `DIR/report.txt`, captures et
 journal dans `DIR/<étape>/`.
 
+### Deux jeux reliés par le câble : `cable_test.py`
+
+`python tools/pc_port/cable_test.py --save-a A.bin --save-b B.bin --out D
+[--exe-b build-pc-pearl/pokepearl.exe] [--rom-a ROM] [--rom-b ROM]
+[--keys-a K] [--keys-b K] [--env-a "N=V;N=V"] [--env-b ...] [--frames N]` :
+un relais local joue le rôle du launcher (`POKEPC-CABLE PRET`), les deux
+jeux (cachés, muets, vitesse réelle) vont au Club Union du Centre Pokémon de
+Féli-Cité ; journaux `D/a/log.txt`, `D/b/log.txt`, `D/relay.txt`. Chaque exe
+est d'abord lancé seul un instant (l'antivirus retient parfois ~30 s un exe
+fraîchement compilé). `PDP_WM_DEBUG=1` journalise chaque requête radio et
+chaque paquet de données. Exemple « parler à l'autre joueur » : pour B,
+`PDP_TEST_MASH=20:2700:5600;PDP_TEST_GOTO=3,13@466;PDP_TEST_GOTO_FROM=5200;
+PDP_TEST_IDLE_FROM=6200;PDP_TEST_IDLE_KEYS=UP,A`.
+
+Pilote du Club Union (réagit au jeu au lieu d'images fixes) :
+`PDP_TEST_UNION=talk:N` (va parler à l'avatar de l'autre joueur, puis choisit
+dans le menu `PDP_TEST_UNION_MENU`, par défaut `DOWN,DOWN,DOWN,A` = TRADE ;
+`A` = GREET) et `PDP_TEST_UNION=answer:N` (accepte) ; à l'écran d'échange
+(overlay 71) chacun choisit son premier Pokémon → TRADE, confirme, regarde
+l'animation (overlay 81) ; revenu à l'écran d'échange après la sauvegarde
+liée (nouvelle équipe affichée), il ne touche plus à rien (sortir demande le
+bouton ANNULER, pas encore piloté). Toutes les 600 images, `[union] … trade screen
+step S, start-up U, received R` donne l'état de l'écran d'échange (S : 1 choix,
+5 sous-écran comme RÉSUMÉ ; U : 19 = démarrage fini ; R : 4 = équipe,
+dresseur et Pijako de l'autre reçus). Exemple :
+`--env-a "PDP_TEST_MASH=20:2700:3950;PDP_TEST_UNION=answer:3950"`
+`--env-b "PDP_TEST_MASH=20:2700:3950;PDP_TEST_UNION=talk:3950"`.
+`PDP_WM_DEBUG=1` journalise aussi l'automate de communication du jeu
+(`[comm]` : états de `unk_02031734.c`, état WH, drapeaux d'erreur de liaison,
+type d'erreur affiché) ; les adresses se lisent avec
+`llvm-addr2line -f -e pokediamond.exe ADRESSE`.
+
 ### Variables d'environnement
 
 | Variable | Effet |
@@ -68,7 +115,7 @@ journal dans `DIR/<étape>/`.
 | `PDP_TEST_IDLE_KEYS=K,...` / `PDP_TEST_IDLE_FROM=N` | touches jouées une fois le terrain libre |
 | `PDP_TEST_WARP=CARTE:X:Z[:N],...` | téléportation (8 au plus), terrain libre, pas avant l'image N |
 | `PDP_TEST_TALK=N` | à partir de l'image N, terrain libre 30 images : HAUT puis A |
-| `PDP_TEST_MASH=P[:N]` | A toutes les P images quand le terrain est occupé |
+| `PDP_TEST_MASH=P[:N[:M]]` | A toutes les P images quand le terrain est occupé, de l'image N à l'image M |
 | `PDP_TEST_GIVE_MON=ESPÈCE:NIV,...` | Pokémon ajoutés à l'équipe (le joueur en est le dresseur d'origine) |
 | `PDP_TEST_PARTY_LEVEL=N[+]` | équipe au niveau N (« + » : 1 point avant N+1) et soignée |
 | `PDP_TEST_MOVES=EMPL:ATTAQUE,...` | attaques du 1er Pokémon ; style « Défini », texte rapide |

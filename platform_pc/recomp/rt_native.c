@@ -189,6 +189,21 @@ __attribute__((constructor)) static void rt_native_reg_libc(void) {
  * size, buffer): 1 read, 2 write; every command completes at once. */
 static u8 s_nvram[0x40000];
 static int s_nvram_init;
+/* WVR_StartUpAsync(vram banks, callback, arg) / WVR_TerminateAsync(callback,
+ * arg): the ARM7 wireless module needs no loading on PC; "operating" (1),
+ * success called back at the next V-Blank (platform_pc/nitro/wm_pc.c). */
+void pc_wvr_request(u32 cb, u32 arg);
+
+void hle_sub_02090DB8(void) {
+    pc_wvr_request(R(1), R(2));
+    R(0) = 1;
+}
+
+void hle_sub_02090CC8(void) {
+    pc_wvr_request(R(0), R(1));
+    R(0) = 1;
+}
+
 void hle_NVRAMm_ExecuteCommand(void) {
     if (!s_nvram_init) {
         memset(s_nvram, 0xFF, sizeof s_nvram);

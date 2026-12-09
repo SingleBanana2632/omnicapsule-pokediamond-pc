@@ -106,7 +106,11 @@ set(PDP_GAME_DEFINES PLATFORM_PC=1 ${PDP_GAME_VERSION} ENGLISH FS_IMPLEMENT NONM
 set(PDP_GAME_OPTIONS
     -include platform_pc_prefix.h
     -fshort-wchar            # wchar_t is 16-bit on the DS
-    -malign-double           # 64-bit types aligned to 8 inside structures, as with ARM
+    -malign-double           # host 64-bit types stay 8-aligned (libc, SDL structures)
+    -mno-ms-bitfields        # GCC (= ARM/MWCC) structure layout, not Microsoft's:
+                             # with u64/s64 aligned to 4 (include/nitro/types.h) the
+                             # game's structures have their DS layout (struct Party
+                             # 0x590, struct Pokemon 0xEC, save system info...)
     -fsigned-char
     -fms-extensions
     -fno-strict-aliasing
@@ -157,9 +161,12 @@ file(GLOB PDP_GLUE_W ${PDP_GLUE}/w_*.c)
 # HAL (host side, no game headers)
 add_library(pdp_platform STATIC
     os_pc.c fs_pc.c input_pc.c config_pc.c install_pc.c save_pc.c gfx_pc.c
-    png_pc.c audio_pc.c log_pc.c hw_pc.c crash_pc.c)
+    png_pc.c audio_pc.c log_pc.c hw_pc.c crash_pc.c cable_pc.c)
 target_include_directories(pdp_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(pdp_platform PUBLIC pdp::SDL2 OpenGL::GL)
+if(WIN32)
+    target_link_libraries(pdp_platform PUBLIC ws2_32)   # cable_pc.c: the launcher's network cable
+endif()
 target_compile_definitions(pdp_platform PUBLIC PLATFORM_PC=1 PDP_REPO_DIR="${PDP_REPO}" ${PDP_GAME_VERSION})
 target_compile_options(pdp_platform PRIVATE -Wall -Wno-unused-parameter)
 

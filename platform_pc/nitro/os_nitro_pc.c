@@ -232,7 +232,13 @@ void OS_Init(void) {
     reg_OS_IME = 1;
 }
 
+void rc_crash_report(void);   /* recomp/rt_cpu.c: registers, last translated functions */
+
 void OS_Terminate(void) {
+    /* where from: the host stack and, for the translated code, the last
+     * functions it ran (PDP_FNTRACE=N) */
+    pc_log_backtrace("OS_Terminate");
+    rc_crash_report();
     pc_fatal("OS_Terminate() called by the game");
 }
 

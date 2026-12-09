@@ -148,8 +148,83 @@ static void goto_read(void) {
 static u16 goto_buttons(u32 frame);
 u16 pc_test_idle_keys(u32 frame);
 static u16 story_frame(u32 frame);
+/* PDP_WM_DEBUG=1: log each state of the communication system's state
+ * machine (arm9/src/unk_02031734.c, sub_02031D20), as a host address to
+ * symbolize (llvm-addr2line -f -e pokediamond.exe ADDR). */
+#include "unk_02031734.h"
+extern struct UnkStruct_02031734 *UNK_021C5A00;
+
+static void comm_state_log(u32 frame) {
+    static int on = -1;
+    static void (*last)();
+    if (on < 0) {
+        const char *e = getenv("PDP_WM_DEBUG");
+        on = e != NULL && e[0] == '1';
+    }
+    if (on && UNK_021C5A00 != NULL && UNK_021C5A00->unk24 != last) {
+        last = UNK_021C5A00->unk24;
+        printf("[comm] f=%u state %p\n", (unsigned)frame, (void *)last);
+        extern void sub_02032178(void);
+        extern void rc_crash_report(void);
+        if (last == (void (*)())sub_02032178) {   /* end of the session: who asked? */
+            rc_crash_report();
+        }
+    }
+}
+
+u16 pc_test_union_buttons(u32 frame);
+/* PDP_WM_DEBUG=1: the communication error flag (UNK_021C59F8->unk689, set by
+ * sub_02031454 when one of its queues overflows): log the last translated
+ * functions when it rises (with PDP_FNTRACE=N). */
+#include "unk_0202F150.h"
+#include "unk_0202E29C.h"
+extern struct UnkStruct0202F150 *UNK_021C59F8;
+extern struct UnkStruct_0202E29C *UNK_021C59F0;
+extern void rc_crash_report(void);
+
+static void comm_error_log(u32 frame) {
+    static int on = -1, last;
+    if (on < 0) {
+        const char *e = getenv("PDP_WM_DEBUG");
+        on = e != NULL && e[0] == '1';
+    }
+    if (!on || UNK_021C59F8 == NULL) {
+        return;
+    }
+    if (UNK_021C59F8->unk689 && !last) {
+        printf("[comm] f=%u ERROR flag raised\n", (unsigned)frame);
+        rc_crash_report();
+    }
+    last = UNK_021C59F8->unk689;
+    /* the error shown to the player (sub_020335A4 -> unk47) */
+    static int lastErr;
+    if (UNK_021C5A00 != NULL && UNK_021C5A00->unk47 != lastErr) {
+        lastErr = UNK_021C5A00->unk47;
+        printf("[comm] f=%u communication error type %d (unk4E %d, unk44 %d, unk45 %d, state %p)\n", (unsigned)frame,
+               lastErr, (int)UNK_021C5A00->unk4E, (int)UNK_021C5A00->unk44, (int)UNK_021C5A00->unk45,
+               (void *)UNK_021C5A00->unk24);
+        if (lastErr != 0) {
+            rc_crash_report();
+        }
+    }
+    /* WH state (8, 9: error) and the link-error bits of unk_0202E29C.c */
+    extern u32 sub_0202CBD4(void);
+    static u32 lastWh = 0xFFFF, lastBits = 0xFFFF;
+    u32 wh = sub_0202CBD4();
+    u32 bits = UNK_021C59F0 == NULL ? 0xFFFF
+             : (u32)(UNK_021C59F0->unkDAD_0 | UNK_021C59F0->unkDAD_1 << 1 | UNK_021C59F0->unkDAD_2 << 2);
+    if (wh != lastWh || bits != lastBits) {
+        printf("[comm] f=%u WH state %u, link-error bits %X, DA6 %d\n", (unsigned)frame, (unsigned)wh, (unsigned)bits,
+               UNK_021C59F0 ? (int)UNK_021C59F0->unkDA6 : -1);
+        lastWh = wh;
+        lastBits = bits;
+    }
+}
+
 u16 pc_test_auto_buttons(u32 frame) {
-    return goto_buttons(frame) | pc_test_idle_keys(frame) | story_frame(frame);
+    comm_state_log(frame);
+    comm_error_log(frame);
+    return goto_buttons(frame) | pc_test_idle_keys(frame) | story_frame(frame) | pc_test_union_buttons(frame);
 }
 
 static u16 goto_buttons(u32 frame) {
@@ -272,8 +347,9 @@ u16 pc_test_idle_keys(u32 frame) {
  *   PDP_TEST_WILD=SPECIES:LEVEL:FRAME  wild battle at that frame
  *   PDP_TEST_TALK=F          from frame F, once the field has been idle 30
  *                            frames: UP (face north), then A, once
- *   PDP_TEST_MASH=P[:FROM]   A for 2 frames every P frames while the field
- *                            is busy (scripts, battles), from frame FROM
+ *   PDP_TEST_MASH=P[:FROM[:TO]]  A for 2 frames every P frames while the
+ *                            field is busy (scripts, battles), from frame
+ *                            FROM until frame TO
  *   PDP_TEST_HEAL=1          party healed once the field is idle
  *   PDP_TEST_SAVE_AT=N       (nitro_pc.c) in-game save, like the menu
  * Log lines "progress: frame F badges B money M" and "progress: frame F map M"
@@ -476,7 +552,7 @@ static u16 story_frame(u32 frame) {
     static int init;
     static const char *giveMons, *flags, *vars;
     static int species, heal;
-    static u32 wildFrame, talkFrom, mashEvery, mashFrom;
+    static u32 wildFrame, talkFrom, mashEvery, mashFrom, mashTo = 0xFFFFFFFF;
     if (!init) {
         init = 1;
         giveMons = getenv("PDP_TEST_GIVE_MON");
@@ -499,7 +575,10 @@ static u16 story_frame(u32 frame) {
         if (e != NULL) {
             char *n;
             mashEvery = (u32)strtoul(e, &n, 10);
-            mashFrom = *n == ':' ? (u32)strtoul(n + 1, NULL, 10) : 0;
+            mashFrom = *n == ':' ? (u32)strtoul(n + 1, &n, 10) : 0;
+            if (*n == ':') {
+                mashTo = (u32)strtoul(n + 1, NULL, 10);
+            }
         }
     }
     FieldSystem *fs = pc_test_field_system();
@@ -567,8 +646,176 @@ static u16 story_frame(u32 frame) {
             }
         }
     }
-    if (mashEvery != 0 && frame >= mashFrom && !idle && keys == 0 && frame % mashEvery < 2) {
+    if (mashEvery != 0 && frame >= mashFrom && frame < mashTo && !idle && keys == 0 && frame % mashEvery < 2) {
         keys |= PAD_BUTTON_A;
     }
     return keys;
+}
+
+/* ------------------------------------------------------------------------
+ * PDP_TEST_UNION=talk|answer[:FROM]  Union Room driver for two games linked
+ * by the network cable (tools/pc_port/cable_test.py), reacting to the game
+ * instead of fixed frames:
+ *   talk    from FROM, find the other player's avatar (an avatar slot whose
+ *           sprite is no longer the empty one), walk below it, face it, A;
+ *           once linked (wm_pc.c) and 700 frames later, the menu keys
+ *           PDP_TEST_UNION_MENU (default "DOWN,DOWN,DOWN,A": TRADE), then A
+ *           every 60 frames until the trade screen opens;
+ *   answer  A every 60 frames while the field is busy (accept), until the
+ *           trade screen opens.
+ * Both, once the trade screen (overlay 71) is loaded and 1600 frames later
+ * (it is ready 400 to 1400 frames after its overlay loads):
+ * A, DOWN 200 frames later, A 200 later (first Pokemon -> TRADE; the trade
+ * screen gives 30 s to choose: ov71_02230C1C), then A every 150 frames for 8000
+ * frames (confirmation, trade animation, messages), until the trade screen
+ * comes back after the animation and the linked save.
+ */
+extern int pc_wm_linked(void);
+extern int pc_overlay_loaded(unsigned id);
+
+static u16 union_keys_from_list(const char *list, int i) {
+    while (list && i-- > 0) {
+        list = strchr(list, ',');
+        if (list) list++;
+    }
+    if (!list || !*list) return 0xFFFF;   /* end of the list */
+    return key_bit(list, strcspn(list, ","));
+}
+
+u16 pc_test_union_buttons(u32 frame) {
+    static int init, role;   /* 1 talk, 2 answer */
+    static u32 from, linkedAt, tradeAt, talked, backAt;
+    static int demoSeen;
+    static const char *menu;
+    if (!init) {
+        init = 1;
+        const char *e = getenv("PDP_TEST_UNION");
+        if (e == NULL) return 0;
+        role = strncmp(e, "talk", 4) == 0 ? 1 : strncmp(e, "answer", 6) == 0 ? 2 : 0;
+        const char *c = strchr(e, ':');
+        from = c ? (u32)strtoul(c + 1, NULL, 10) : 0;
+        menu = getenv("PDP_TEST_UNION_MENU");
+        if (menu == NULL) menu = "DOWN,DOWN,DOWN,A";
+    }
+    if (role == 0 || frame < from) return 0;
+    /* the trade screen */
+    if (tradeAt == 0 && pc_overlay_loaded(71)) {
+        tradeAt = frame;
+        printf("[union] f=%u trade screen\n", (unsigned)frame);
+    }
+    if (tradeAt != 0) {
+        u32 k = frame - tradeAt;
+        if (k % 600 == 0) {
+            /* trade screen state, read from its work area (the comm commands'
+             * argument, UNK_021C59E0 -> +8 -> +0x84): +0x48 main step (1 choosing,
+             * 5 a sub-screen such as SUMMARY), +0x4C start-up step (19 = done),
+             * +0x54 partner data received (4 = party, trainer, Chatot) */
+            extern u8 UNK_021C59E0[];
+            u32 b = *(volatile u32 *)UNK_021C59E0, w = 0;
+            if (b >= 0x02000000u && b < 0x02400000u) b = *(volatile u32 *)(b + 8); else b = 0;
+            if (b >= 0x02000000u && b < 0x02400000u) w = *(volatile u32 *)(b + 0x84);
+            if (w >= 0x02000000u && w < 0x02400000u && pc_overlay_loaded(71))
+                printf("[union] f=%u trade screen step %u, start-up %u, received %u\n", (unsigned)frame,
+                       (unsigned)*(volatile u32 *)(w + 0x48), (unsigned)*(volatile u32 *)(w + 0x4c),
+                       (unsigned)*(volatile u32 *)(w + 0x54));
+        }
+        /* after the trade animation (overlay 81) and the linked save the trade
+         * screen comes back for another trade: no more keys */
+        if (!demoSeen && pc_overlay_loaded(81)) {
+            demoSeen = 1;
+            printf("[union] f=%u trade animation\n", (unsigned)frame);
+        }
+        if (demoSeen && backAt == 0 && pc_overlay_loaded(71)) {
+            backAt = frame;
+            printf("[union] f=%u back on the trade screen\n", (unsigned)frame);
+        }
+        if (backAt != 0) {
+            return 0;
+        }
+        if (k == 1600 || k == 1800 || k == 2000) {
+            printf("[union] f=%u trade key %s\n", (unsigned)frame, k == 1800 ? "DOWN" : "A");
+        }
+        if (k >= 1600 && k < 1606) return PAD_BUTTON_A;    /* the first Pokemon: its menu */
+        if (k >= 1800 && k < 1806) return PAD_KEY_DOWN;    /* SUMMARY -> TRADE */
+        if (k >= 2000 && k < 2006) return PAD_BUTTON_A;
+        if (k >= 2300 && k < 10300 && k % 150 < 6) return PAD_BUTTON_A;   /* confirm, messages */
+        return 0;
+    }
+    FieldSystem *fs = pc_test_field_system();
+    if (role == 2) {
+        return (fs != NULL && !pc_test_field_idle() && frame % 60 < 4) ? PAD_BUTTON_A : 0;
+    }
+    /* talk */
+    if (linkedAt == 0 && talked != 0 && pc_wm_linked()) {
+        linkedAt = frame;
+        printf("[union] f=%u linked\n", (unsigned)frame);
+    }
+    if (linkedAt != 0) {
+        u32 k = frame - linkedAt;
+        if (k >= 700 && (k - 700) % 45 < 4) {
+            u16 b = union_keys_from_list(menu, (int)((k - 700) / 45));
+            if (b != 0xFFFF) return b;
+            return (k - 700) % 60 < 4 ? PAD_BUTTON_A : 0;
+        }
+        return 0;
+    }
+    if (talked != 0) {
+        /* A held 6 frames (the field runs at 30 frames per second), then
+         * wait for the link; none after 300 frames: try again */
+        if (frame - talked < 6) return PAD_BUTTON_A;
+        return frame - talked > 300 ? (talked = 0, (u16)0) : 0;
+    }
+    if (fs == NULL || fs->playerAvatar == NULL || !pc_test_field_idle()) return 0;
+    if (fs->location->mapId != 466) return 0;   /* MAP_UNION_ROOM */
+    /* the other player's avatar: any visible object that is not one of the
+     * room's own characters (their object ids, from the map's events:
+     * files/fielddata/eventdata, MAP_UNION_ROOM); empty avatar slots have
+     * sprite 3 */
+    static const u8 roomNpcs[] = { 0, 4, 5, 8, 23, 24, 25, 26, 27, 28, 29, 30, 39, 40, 41, 42 };
+    LocalMapObject *obj, *target = NULL;
+    s32 idx = 0;
+    while (MapObjectManager_GetNextObjectWithFlagFromIndex(fs->mapObjectManager, &obj, &idx, MAPOBJECTFLAG_ACTIVE)) {
+        u32 id = MapObject_GetID(obj), spr = MapObject_GetSpriteID(obj);
+        if (id >= 64 || spr == 0 || spr == 3 || memchr(roomNpcs, (int)id, sizeof roomNpcs) != NULL) continue;
+        target = obj;
+    }
+    if (target == NULL) return 0;
+    int ox = (int)MapObject_GetXCoord(target), oz = (int)MapObject_GetZCoord(target);
+    int x = (int)PlayerAvatar_GetXCoord(fs->playerAvatar), z = (int)PlayerAvatar_GetZCoord(fs->playerAvatar);
+    /* the avatar walks around: talk only once it has stood still a while */
+    static int lastOx = -1, lastOz = -1;
+    static u32 stillSince, at;
+    if (ox != lastOx || oz != lastOz) {
+        lastOx = ox;
+        lastOz = oz;
+        stillSince = frame;
+        at = 0;
+    }
+    int dx = ox - x, dz = oz - z;
+    if ((dx == 0 && (dz == 1 || dz == -1)) || (dz == 0 && (dx == 1 || dx == -1))) {
+        if (frame - stillSince < 30) return 0;
+        u16 face = dx > 0 ? PAD_KEY_RIGHT : dx < 0 ? PAD_KEY_LEFT : dz > 0 ? PAD_KEY_DOWN : PAD_KEY_UP;
+        if (at == 0) at = frame;
+        u32 k = frame - at;
+        if (k < 6) return face;   /* towards an occupied tile: turns only */
+        if (k == 20) {            /* the field is busy from the next frame: note it now */
+            talked = frame;
+            at = 0;
+            printf("[union] f=%u talked to the avatar at (%d,%d) from (%d,%d): object %u, sprite %u\n",
+                   (unsigned)frame, ox, oz, x, z, (unsigned)MapObject_GetID(target),
+                   (unsigned)MapObject_GetSpriteID(target));
+            return PAD_BUTTON_A;
+        }
+        return 0;
+    }
+    at = 0;
+    /* walk to the nearest tile next to it: x first, then z */
+    int tx = ox, tz = oz + (z > oz ? 1 : -1);
+    if (z == oz) {
+        tx = ox + (x > ox ? 1 : -1);
+        tz = oz;
+    }
+    if (frame % 8 >= 6) return 0;
+    if (x != tx) return x < tx ? PAD_KEY_RIGHT : PAD_KEY_LEFT;
+    return z < tz ? PAD_KEY_DOWN : PAD_KEY_UP;
 }

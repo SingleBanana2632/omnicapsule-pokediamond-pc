@@ -1538,8 +1538,10 @@ def main():
                     if "UNIMPL(" in l and m:
                         reasons[m.group(1).split(" ")[0]] += 1
                 decls.append(f"void {cn}(void);")
+                # an HLE function's entry points (C callers, dispatch by address)
+                # go to its hand-written body, like the calls from the asm
                 manifest["functions"].append({
-                    "name": f["name"], "body": cn, "file": fid, "module": modules[fid],
+                    "name": f["name"], "body": Ctx.hle.get(f["name"], cn), "file": fid, "module": modules[fid],
                     "global": f["global"], "thumb": f["thumb"], "addr": f["addr"]})
                 for lab, (ef, eaddr) in entries.get(fid, {}).items():
                     if ef is not f:

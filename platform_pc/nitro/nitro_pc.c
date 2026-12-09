@@ -646,7 +646,8 @@ void pc_nitro_vblank(void) {
         }
     }
     {
-        /* PDP_BACKTRACE_AT=N: print where the game is waiting at frame N. */
+        /* PDP_BACKTRACE_AT=N: print where the game is waiting at frame N
+         * (and, with PDP_FNTRACE, the last translated functions called). */
         static long trace_at = -1;
         if (trace_at < 0) {
             const char *t = getenv("PDP_BACKTRACE_AT");
@@ -654,6 +655,8 @@ void pc_nitro_vblank(void) {
         }
         if (trace_at > 0 && frames == (u32)trace_at) {
             pc_log_backtrace("trace");
+            extern void rc_crash_report(void);   /* + the last translated functions (PDP_FNTRACE) */
+            rc_crash_report();
         }
     }
     if (s_exit_after != 0 && frames >= s_exit_after) {
