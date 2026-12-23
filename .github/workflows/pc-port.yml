@@ -25,7 +25,7 @@ jobs:
       - name: Toolchain (portable Zig 0.13.0, 32-bit Windows target)
         run: |
           curl -fsSL -o "$RUNNER_TEMP/zig.zip" https://ziglang.org/download/0.13.0/zig-windows-x86_64-0.13.0.zip
-          unzip -q "$RUNNER_TEMP/zig.zip" -d "$RUNNER_TEMP"
+          7z x -y -o"$RUNNER_TEMP" "$RUNNER_TEMP/zig.zip" > /dev/null
           ZIG="$(cygpath -w "$RUNNER_TEMP/zig-windows-x86_64-0.13.0/zig.exe")"
           BIN="$RUNNER_TEMP/zigbin"; mkdir -p "$BIN"
           for t in cc c++; do
