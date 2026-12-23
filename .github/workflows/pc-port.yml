@@ -1,0 +1,51 @@
+# Native PC port: builds Diamond and Pearl as 32-bit Windows programs (the port is a 32-bit hybrid).
+# No game data is used or produced here: the executable needs the player's own ROM at run time.
+name: PC port
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: DIAMOND
+            game: pokediamond
+          - version: PEARL
+            game: pokepearl
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain (Windows, MSYS2 MINGW32)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW32
+          update: true
+          install: >-
+            git
+            mingw-w64-i686-clang
+            mingw-w64-i686-cmake
+            mingw-w64-i686-ninja
+            mingw-w64-i686-python
+
+      - name: Configure
+        run: cmake -S platform_pc -B build-pc -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_ASM_COMPILER=clang -DPDP_GAME_VERSION=${{ matrix.version }}
+
+      - name: Build
+        run: cmake --build build-pc
+
+      - name: Package
+        run: python tools/pc_port/package.py --build build-pc --game ${{ matrix.game }} --out dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pokemon-${{ matrix.version }}-PC-windows-x86
+          path: |
+            dist/*.zip
+            dist/symbols
