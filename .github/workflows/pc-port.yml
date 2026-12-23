@@ -41,6 +41,7 @@ jobs:
           cmake -S platform_pc -B build-pc -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_SIZEOF_VOID_P=4 \
             -DPDP_LINKER_LACKS_DYNAMICBASE=ON \
+            -DSDL_CCACHE=OFF -DCMAKE_C_COMPILER_LAUNCHER= -DCMAKE_CXX_COMPILER_LAUNCHER= \
             -DCMAKE_C_COMPILER="$ZIGBIN/zig-cc.cmd" -DCMAKE_CXX_COMPILER="$ZIGBIN/zig-c++.cmd" \
             -DCMAKE_ASM_COMPILER="$ZIGBIN/zig-cc.cmd" \
             -DCMAKE_AR="$ZIGBIN/zig-ar.cmd" -DCMAKE_RANLIB="$ZIGBIN/zig-ranlib.cmd" \
