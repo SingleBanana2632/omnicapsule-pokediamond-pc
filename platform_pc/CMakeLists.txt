@@ -186,9 +186,15 @@ target_include_directories(${PDP_EXE} PRIVATE ${PDP_GAME_INCLUDES} ${CMAKE_CURRE
 target_compile_definitions(${PDP_EXE} PRIVATE ${PDP_GAME_DEFINES})
 target_compile_options(${PDP_EXE} PRIVATE ${PDP_GAME_OPTIONS})
 target_link_libraries(${PDP_EXE} PRIVATE pdp_recomp pdp_platform)
-if(MINGW)
-    target_link_options(${PDP_EXE} PRIVATE -static -Wl,--image-base=0x10000000
-        -Wl,--disable-dynamicbase -Wl,--error-limit=0 -Wl,--large-address-aware)
+option(PDP_LINKER_LACKS_DYNAMICBASE "Linker rejects --disable-dynamicbase (Zig): clear the flag after linking" OFF)
+if(MINGW OR WIN32)
+    target_link_options(${PDP_EXE} PRIVATE -static -Wl,--image-base=0x10000000)
+    if(PDP_LINKER_LACKS_DYNAMICBASE)
+        add_custom_command(TARGET ${PDP_EXE} POST_BUILD
+            COMMAND ${Python3_EXECUTABLE} ${PDP_TOOLS}/clear_dynbase.py $<TARGET_FILE:${PDP_EXE}>)
+    else()
+        target_link_options(${PDP_EXE} PRIVATE -Wl,--disable-dynamicbase -Wl,--error-limit=0 -Wl,--large-address-aware)
+    endif()
 else()
     target_link_options(${PDP_EXE} PRIVATE -no-pie -Wl,-Ttext-segment=0x10000000)
 endif()

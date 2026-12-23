@@ -9,10 +9,3 @@
 #endif
 	.globl SYM(SDK_AUTOLOAD_DTCM_START)
 	.set SYM(SDK_AUTOLOAD_DTCM_START), 0x027E0000
-
-/* MSL's errno, used by the translated C library callers */
-	.data
-	.balign 4
-	.globl SYM(errno)
-SYM(errno):
-	.long 0

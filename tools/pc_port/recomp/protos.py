@@ -140,6 +140,11 @@ def parse_file(cc, path, flags, cache_dir):
         if n.get("kind") == "TypedefDecl" and "name" in n:
             ty = n.get("type", {})
             _tl.td[n["name"]] = ty.get("desugaredQualType", ty.get("qualType", ""))
+            # typedef of an anonymous enum: some clang versions desugar it to the typedef
+            # name itself, which would leave the type unclassified
+            if any(c.get("kind") == "ElaboratedType" and (c.get("ownedTagDecl") or {}).get("kind") == "EnumDecl"
+                   for c in n.get("inner", [])):
+                _tl.td[n["name"]] = "enum " + n["name"]
     for n in tu.get("inner", []):
         if n.get("kind") != "FunctionDecl" or "name" not in n:
             continue
