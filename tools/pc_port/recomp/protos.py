@@ -159,9 +159,14 @@ def parse_file(cc, path, flags, cache_dir):
         else:
             if n.get("isUsed") or n.get("isReferenced"):
                 decls.append(pr)
-    data = {"defs": defs, "decls": decls, "errors": p.returncode != 0}
+    # zig cc reports "error: FileNotFound" after -ast-dump (it expects an object file that is
+    # never written); with that as the only error the dump is complete.
+    err_txt = p.stderr.decode(errors="replace")
+    zig_only = err_txt.count("error:") == 1 and err_txt.rstrip().endswith("error: FileNotFound")
+    failed = p.returncode != 0 and not zig_only
+    data = {"defs": defs, "decls": decls, "errors": failed}
     json.dump({"mtime": mtime, "data": data}, open(cache, "w"))
-    return path, data, (p.stderr.decode(errors="replace")[-2000:] if p.returncode else None)
+    return path, data, (err_txt[-2000:] if failed else None)
 
 
 def main():
